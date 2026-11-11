@@ -1,16 +1,5 @@
-// Adds an "Approve" split button (Azure DevOps style) to the Reviewers
-// sidebar section on PR conversation pages, and replaces the native
-// "Submit review" control on the PR diff pages (/files, /changes).
-// On the conversation page, actions submit through the form or the
-// GitHub API when a token is configured.
-// On diff pages the native control stays in the DOM but is hidden
-// behind the GHUX button, and every action runs through GitHub's own
-// review form so pending inline comments are submitted together with
-// the review. Falls back to the PR diff tab when no review form is on
-// the page (#ghux-review-<actionId>).
 (() => {
   const WRAP_ATTR = 'data-ghux-approve-btn';
-  const HIDE_ATTR = 'data-ghux-hide-submit';
   const REVIEW_DIALOG = '#review-changes-modal';
   const SUBMIT_LABELS = /submit review|review changes/i;
 
@@ -41,7 +30,7 @@
     {
       id: 'approve-suggestions',
       event: 'approve',
-      label: 'Approve with suggestions',
+      label: 'Approve with comment',
       icon: 'comment',
       color: 'success',
       body: 'Approved with suggestions',
@@ -49,22 +38,11 @@
     {
       id: 'request-changes',
       event: 'reject',
-      label: 'Wait for author',
+      label: 'Request changes',
       icon: 'clock',
       color: 'attention',
       body: 'Wait for author',
       dividerBefore: true,
-    },
-  ];
-
-  const DIFF_EXTRA_ACTIONS = [
-    {
-      id: 'open-review-dialog',
-      label: 'Open review dialog\u2026',
-      icon: 'comment',
-      color: 'muted',
-      dividerBefore: true,
-      openDialogOnly: true,
     },
   ];
 
@@ -140,7 +118,7 @@
     );
   }
 
-  function openReviewDialog({ force = false } = {}) {
+  function openReviewDialog() {
     // Never click the toggle when the dialog is already (opening) — a second
     // click would close it again.
     if (isReviewDialogOpen()) return true;
@@ -291,6 +269,7 @@
   function runDomAction(action, mainBtn) {
     const deadline = Date.now() + 5000;
     const attempt = () => {
+      if (!isActive() || !mainBtn.isConnected) return;
       if (submitReview(action)) {
         setTimeout(() => {
           mainBtn.disabled = false;
@@ -309,8 +288,10 @@
 
   function runAction(action, mainBtn) {
     markDone(mainBtn);
-    if (isDiff()) return runDomAction(action, mainBtn);
+    if (!isActive()) return;
+    if (isDiff() || findSubmitReviewAnchor()) return runDomAction(action, mainBtn);
     chrome.storage.local.get({ githubToken: '' }, (cfg) => {
+      if (!isActive() || !mainBtn.isConnected) return;
       if (!cfg.githubToken) return runDomAction(action, mainBtn);
       submitViaApi(action, cfg.githubToken).then((result) => {
         if (result.ok) return location.reload();
@@ -328,6 +309,7 @@
     history.replaceState(null, '', location.pathname + location.search);
     const deadline = Date.now() + 15000;
     const attempt = () => {
+      if (!isActive()) return;
       if (submitReview(action)) return;
       if (Date.now() < deadline) return setTimeout(attempt, 300);
       notify(`GHUX: could not ${action.label} — review form not found.`);
@@ -355,7 +337,6 @@
     btn.addEventListener('click', () => {
       const details = btn.closest('details');
       if (details) details.removeAttribute('open');
-      if (action.openDialogOnly) return openReviewDialog({ force: true });
       runAction(action, mainBtn);
     });
     li.appendChild(btn);
@@ -386,8 +367,7 @@
 
     const menu = document.createElement('ul');
     menu.className = 'dropdown-menu dropdown-menu-sw';
-    const menuActions = inline ? [...ACTIONS, ...DIFF_EXTRA_ACTIONS] : ACTIONS;
-    for (const action of menuActions) {
+    for (const action of ACTIONS) {
       menu.appendChild(buildMenuItem(action, mainBtn));
     }
     details.appendChild(menu);
@@ -396,7 +376,7 @@
     return wrap;
   }
 
-  function findDiffSubmitReviewAnchor() {
+  function findSubmitReviewAnchor() {
     const candidates = [...document.querySelectorAll('button, summary')].filter(
       (b) => {
         if (!(b instanceof HTMLElement)) return false;
@@ -412,12 +392,6 @@
       }
     );
     return candidates[0] || null;
-  }
-
-  function restoreHiddenAnchors() {
-    document.querySelectorAll(`[${HIDE_ATTR}]`).forEach((n) =>
-      n.removeAttribute(HIDE_ATTR)
-    );
   }
 
   function nativeReviewTarget(anchor) {
@@ -440,30 +414,21 @@
 
   function render() {
     if (!isActive()) {
-      restoreHiddenAnchors();
       document.querySelectorAll(`[${WRAP_ATTR}]`).forEach((n) => n.remove());
       return;
     }
-    const onDiff = isDiff();
+    const native = findSubmitReviewAnchor();
+    const target = native ? nativeReviewTarget(native) : !isDiff() && findReviewersSection();
     const existing = document.querySelector(`[${WRAP_ATTR}]`);
-    if (existing && existing.isConnected) {
-      // Already injected and valid
-      return;
-    }
-    restoreHiddenAnchors();
+    if (existing && target && (native
+      ? existing.nextElementSibling === target
+      : existing.parentElement === target)) return;
     document.querySelectorAll(`[${WRAP_ATTR}]`).forEach((n) => n.remove());
-    const anchor = onDiff
-      ? findDiffSubmitReviewAnchor()
-      : findReviewersSection();
-    if (!anchor) return;
-    if (onDiff) {
-      const target = nativeReviewTarget(anchor);
-      const parent = target.parentElement;
-      if (!parent) return;
-      target.setAttribute(HIDE_ATTR, '');
-      parent.insertBefore(buildWidget({ inline: true }), target);
+    if (!target) return;
+    if (native) {
+      target.before(buildWidget({ inline: true }));
     } else {
-      anchor.append(buildWidget());
+      target.append(buildWidget());
     }
   }
 
@@ -478,9 +443,6 @@
   };
 
   new MutationObserver((mutations) => {
-    // If the widget is already rendered on the page, do nothing!
-    if (document.querySelector(`[${WRAP_ATTR}]`)) return;
-
     for (const m of mutations) {
       const nodes = [...m.addedNodes, ...m.removedNodes];
       if (

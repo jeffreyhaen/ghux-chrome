@@ -3,10 +3,6 @@
   position: relative;
 }
 
-html[data-ghux-page="diff"] [data-ghux-hide-submit] {
-  display: none !important;
-}
-
 .ghux-review-split.ghux-review-inline {
   display: inline-flex;
   margin-right: 8px;

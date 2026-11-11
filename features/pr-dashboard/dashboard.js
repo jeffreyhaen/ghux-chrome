@@ -17,7 +17,7 @@
 
   function isActive() {
     const root = document.documentElement;
-    return root.dataset.ghuxPage === 'pulls' && root.dataset.ghuxPrDash === 'on';
+    return root.dataset.ghuxPage === 'pulls' && root.dataset.ghuxPrDash === 'on' && !location.search;
   }
 
   function repoFromPath() {
@@ -213,7 +213,7 @@
   function buildToolbar() {
     const bar = el('div', 'ghux-prdash-toolbar');
 
-    for (const [value, label] of [['active', 'Active'], ['closed', 'Closed'], ['all', 'All']]) {
+    for (const [value, label] of [['active', 'Active'], ['closed', 'Closed'], ['all', 'All loaded']]) {
       const pill = el('button', `ghux-prdash-pill${filter.state === value ? ' is-active' : ''}`, label);
       pill.type = 'button';
       pill.addEventListener('click', () => {
@@ -347,7 +347,7 @@
     const count = el(
       'div',
       'ghux-prdash-count',
-      `${prs.length} pull requests (open + recently closed) · GitHub GraphQL · refreshed ${relTime(cache.fetchedAt)}`
+      `${prs.length} loaded · up to 50 open + 25 recently updated closed/merged · use the native list for full search · refreshed ${relTime(cache.fetchedAt)}`
     );
     const wrap = el('div', 'ghux-prdash-tablewrap');
     const table = el('div', 'ghux-prdash-table');
@@ -395,7 +395,7 @@
       document.querySelector('[id^="issue_"]');
     if (legacyList) {
       const blocks = [legacyList.closest('.Box') || legacyList];
-      const pagination = document.querySelector('.paginate-container');
+      const pagination = document.querySelector('.paginate-container, nav[aria-label="Pagination"]');
       if (pagination) blocks.push(pagination);
       return blocks;
     }
@@ -413,7 +413,7 @@
     if (!list) return [];
 
     const blocks = [list.closest('div[id$="-list-view-container"]') || list];
-    const pagination = document.querySelector('.paginate-container');
+    const pagination = document.querySelector('.paginate-container, nav[aria-label="Pagination"]');
     if (pagination) blocks.push(pagination);
     return blocks;
   }
@@ -436,6 +436,7 @@
     if (!blocks.length) {
       // Fail-safe: without a recognizable native list we change nothing.
       if (root) root.remove();
+      unmarkNative();
       delete html.dataset.ghuxPrdashView;
       return;
     }
@@ -503,7 +504,7 @@
     if (!force && status.kind === 'error' && status.key === key) return;
     if (!force && cache && cache.key === key && Date.now() - cache.fetchedAt < CACHE_TTL) {
       status = { kind: 'ready' };
-      if (dirty) render();
+      render();
       return;
     }
     loadingKey = key;

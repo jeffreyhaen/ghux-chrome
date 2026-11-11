@@ -38,7 +38,7 @@ const FEATURES = [
   {
     id: 'pr-dashboard',
     storageKey: 'prDashboardEnabled',
-    defaultValue: true,
+    defaultValue: false,
     attr: 'ghuxPrDash',
     page: 'pulls',
   },
@@ -46,7 +46,7 @@ const FEATURES = [
   {
     id: 'pr-commits',
     storageKey: 'prCommitsEnabled',
-    defaultValue: true,
+    defaultValue: false,
     attr: 'ghuxCommits',
     page: 'pr',
   },

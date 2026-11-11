@@ -16,8 +16,8 @@ Chrome extension that improves the GitHub code review experience similar to Azur
 
 **Pull request pages**:
 
-- **Quick review actions** — Azure DevOps style Approve split button in the Reviewers sidebar on the conversation page, and replacing the native Submit review control on the Files changed / Files / Changes page: approve, approve with a fixed comment, wait for author, or open the full review dialog — one click on diff always submits through GitHub's own form so any pending inline comments are submitted together with the review (on by default)
-- **Commit grouping** — consecutive push blocks of more than five commits in the conversation timeline collapse into one summary row (“pushed 36 commits · 5 days ago → 2 days ago”), keeping the 3 most recent commits visible; click the row to expand the original list again (on by default)
+- **Quick review actions** — Approve split button alongside GitHub's own Submit review control, with a Reviewers-sidebar fallback on the conversation page: approve, approve with a fixed comment, or request changes. Native review controls stay visible. When a native review control is available, and always on diff pages, actions use GitHub's form so pending inline comments are submitted with the review (on by default)
+- **Commit grouping** — consecutive push blocks of more than five commits in the conversation timeline collapse into one summary row (“pushed 36 commits · 5 days ago → 2 days ago”), keeping the 3 most recent commits visible; click the row to expand the original list again (off by default)
 
 **Profile repositories tab** (`/<you>?tab=repositories`):
 
@@ -25,9 +25,9 @@ Chrome extension that improves the GitHub code review experience similar to Azur
 
 **Pull request list** (`/<owner>/<repo>/pulls`):
 
-- **PR dashboard** — replaces the native pull request list with an Azure DevOps board style table: Open/Draft/Merged/Closed state badges, checks status, creator avatars, open/resolved comment chips, reviewer avatars with status rings, branch flow (head → base), plus its own filter/search/sort toolbar and a ⇄ toggle back to the native list (on by default, requires a token)
+- **PR dashboard** — replaces the native pull request list with an Azure DevOps board style table: Open/Draft/Merged/Closed state badges, checks status, creator avatars, open/resolved comment chips, reviewer avatars with status rings, branch flow (head → base), plus its own filter/search/sort toolbar and a ⇄ toggle back to the native list (off by default, requires a token). Loads up to 50 open and 25 recently updated closed/merged PRs, not the complete repository history. URLs with search/filter or pagination parameters keep GitHub's native list
 
-All features can be toggled from the extension popup. On diff pages, word wrap, split view enhancements, and the diff minimap can also be toggled from GitHub's diff settings menu.
+All features can be toggled from the extension popup. Existing saved preferences are preserved; turn off commit grouping and the dashboard there if you previously enabled them and want to try GitHub's native layout. On diff pages, word wrap, split view enhancements, and the diff minimap can also be toggled from GitHub's diff settings menu.
 
 ## Install
 
@@ -42,9 +42,10 @@ Open a GitHub page and use the GHUX icon to configure the features.
 
 Some features use the GitHub API instead of automating the GitHub interface,
 which makes them faster and more reliable. A token is optional for **quick
-review actions** on the PR conversation page; without one, they fall back to
-UI automation. On diff pages, reviews always go through GitHub's form so
-pending inline comments are submitted with them.
+review actions** in the conversation sidebar when no native review control
+is available; without one, they fall back to UI automation. When a native
+review control is available, and always on diff pages, reviews go through
+GitHub's form so pending inline comments are submitted with them.
 
 A token is required for **repo cleanup** (a repository can only be deleted
 through the API) and **PR dashboard** (reviewer statuses and resolved comment
