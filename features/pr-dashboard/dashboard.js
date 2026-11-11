@@ -1,571 +1,284 @@
-// Replaces the native pull request list (/owner/repo/pulls) with a GHUX
-// dashboard table, Azure DevOps board style: state badges, checks, creator
-// avatars, comment chips and reviewer status rings. Data comes from the
-// GitHub GraphQL API using the token from GHUX settings. Without a token
-// the native list stays untouched and a notice is shown instead.
 (() => {
-  const ROOT_ID = 'ghux-prdash';
-  const NATIVE_ATTR = 'data-ghux-prdash-native';
+  const NODE_ATTR = 'data-ghux-prdash-node';
   const CACHE_TTL = 5 * 60 * 1000;
+  const cache = new Map();
+  const CONNECTIONS = {
+    latestReviews: 'state author { login avatarUrl }',
+    reviewRequests: `requestedReviewer {
+      ... on User { login avatarUrl }
+      ... on Bot { login avatarUrl }
+      ... on Mannequin { login avatarUrl }
+      ... on Team { login: slug avatarUrl }
+    }`,
+    reviewThreads: 'isResolved',
+  };
+  const REVIEW_STATES = {
+    APPROVED: { cls: 'approved', label: 'approved' },
+    CHANGES_REQUESTED: { cls: 'changes', label: 'changes requested' },
+    COMMENTED: { cls: 'commented', label: 'commented' },
+    DISMISSED: { cls: 'commented', label: 'dismissed' },
+    PENDING: { cls: 'pending', label: 'review requested' },
+  };
 
-  let view = 'dash'; // 'dash' | 'native'
-  let cache = null; // { key, fetchedAt, prs }
-  let status = { kind: 'idle' }; // idle | loading | ready | no-token | error
-  let loadingKey = null;
-  let dirty = true; // only rebuild DOM when state actually changed
-  const filter = { state: 'active', search: '', sort: 'newest' };
+  let token = '';
+  let controller = null;
+  let pendingKey = '';
+  let failed = null;
+  let rendered = new WeakMap();
 
   function isActive() {
     const root = document.documentElement;
-    return root.dataset.ghuxPage === 'pulls' && root.dataset.ghuxPrDash === 'on' && !location.search;
+    return root.dataset.ghuxPage === 'pulls' && root.dataset.ghuxPrDash === 'on';
   }
 
   function repoFromPath() {
-    const m = location.pathname.match(/^\/([^/]+)\/([^/]+)\/pulls\/?$/i);
-    return m ? { owner: m[1], repo: m[2] } : null;
+    const match = location.pathname.match(/^\/([^/]+)\/([^/]+)\/pulls(?:\/[^/]+)?\/?$/i);
+    return match ? { owner: match[1], repo: match[2] } : null;
   }
 
-  const QUERY = `query ($owner: String!, $repo: String!) {
-    repository(owner: $owner, name: $repo) {
-      open: pullRequests(first: 50, states: [OPEN], orderBy: { field: CREATED_AT, direction: DESC }) {
-        nodes { ...PrFields }
-      }
-      closed: pullRequests(first: 25, states: [CLOSED, MERGED], orderBy: { field: UPDATED_AT, direction: DESC }) {
-        nodes { ...PrFields }
-      }
+  function rowsFor(repo) {
+    const rows = [];
+    const prefix = `/${repo.owner}/${repo.repo}/pull/`.toLowerCase();
+    for (const link of document.querySelectorAll('a[data-testid="listitem-title-link"][href]')) {
+      if (!link.pathname.toLowerCase().startsWith(prefix)) continue;
+      const match = link.pathname.match(/\/pull\/(\d+)\/?$/i);
+      const row = link.closest('li');
+      if (!match || !row) continue;
+      const author = row.querySelector('[data-testid="author-filter-link"]');
+      const target = row.querySelector('[data-testid="timestamp-container"]')?.parentElement ||
+        link.closest('[data-listview-item-title-container]');
+      if (target) rows.push({ row, target, author, number: Number(match[1]) });
     }
+    return rows;
   }
 
-  fragment PrFields on PullRequest {
-    number title url state isDraft createdAt closedAt body headRefName baseRefName
-    author { login avatarUrl }
-    reviewRequests(first: 10) { nodes { requestedReviewer { ... on User { login avatarUrl } } } }
-    reviews(last: 100) { nodes { state submittedAt author { login avatarUrl } } }
-    reviewThreads(first: 100) { nodes { isResolved } }
-    commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
-  }`;
-
-  async function fetchPrs(owner, repo, token) {
-    const res = await fetch('https://api.github.com/graphql', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ query: QUERY, variables: { owner, repo } }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || data.errors) {
-      let detail =
-        (data.errors && data.errors[0] && data.errors[0].message) ||
-        data.message ||
-        `${res.status}`;
-      const remaining = res.headers.get('x-ratelimit-remaining');
-      const reset = Number(res.headers.get('x-ratelimit-reset'));
-      if (remaining === '0' && reset) {
-        detail += ` Rate limit resets at ${new Date(reset * 1000).toLocaleTimeString()}.`;
-      }
-      throw new Error(detail);
-    }
-    return [
-      ...data.data.repository.open.nodes,
-      ...data.data.repository.closed.nodes,
-    ];
-  }
-
-  // Latest submitted review per reviewer wins; requested reviewers without a
-  // review are pending. The PR author never counts as a reviewer.
-  function deriveReviewers(pr) {
-    const authorLogin = pr.author ? pr.author.login : null;
-    const byLogin = new Map();
-    for (const review of pr.reviews.nodes) {
-      if (!review.author || review.state === 'PENDING') continue;
-      const login = review.author.login;
-      if (login === authorLogin) continue;
-      const prev = byLogin.get(login);
-      if (!prev || new Date(review.submittedAt) > new Date(prev.submittedAt)) {
-        byLogin.set(login, {
-          login,
-          avatarUrl: review.author.avatarUrl,
-          state: review.state,
-          submittedAt: review.submittedAt,
-        });
-      }
-    }
-    const pending = (pr.reviewRequests.nodes || [])
-      .map((n) => n.requestedReviewer)
-      .filter((r) => r && r.login && r.login !== authorLogin && !byLogin.has(r.login))
-      .map((r) => ({ login: r.login, avatarUrl: r.avatarUrl, state: 'PENDING' }));
-    return [...byLogin.values(), ...pending];
-  }
-
-  function reviewerSummary(reviewers) {
-    if (!reviewers.length) return { text: 'No reviewers', cls: '' };
-    if (reviewers.some((r) => r.state === 'CHANGES_REQUESTED')) {
-      return { text: 'changes requested', cls: 'changes' };
-    }
-    if (reviewers.every((r) => r.state === 'APPROVED')) {
-      return { text: 'approved', cls: 'approved' };
-    }
-    return { text: 'awaiting review', cls: '' };
-  }
-
-  function commentChips(pr) {
-    const threads = pr.reviewThreads.nodes;
-    const resolved = threads.filter((t) => t.isResolved).length;
-    return { open: threads.length - resolved, resolved };
-  }
-
-  function taskProgress(body) {
-    if (!body) return null;
-    const open = (body.match(/^\s*[-*]\s+\[ \]/gm) || []).length;
-    const done = (body.match(/^\s*[-*]\s+\[[xX]\]/gm) || []).length;
-    return open + done ? { done, total: open + done } : null;
-  }
-
-  function checksState(pr) {
-    const node = pr.commits.nodes[0];
-    const state = node && node.commit.statusCheckRollup
-      ? node.commit.statusCheckRollup.state
-      : null;
-    if (state === 'SUCCESS') return { icon: '✓', cls: 'ok', label: 'Checks passed' };
-    if (state === 'FAILURE' || state === 'ERROR') return { icon: '✗', cls: 'fail', label: 'Checks failing' };
-    if (state) return { icon: '●', cls: 'pending', label: 'Checks pending' };
-    return { icon: '—', cls: 'none', label: 'No checks' };
-  }
-
-  function relTime(iso) {
-    const s = Math.max(0, (Date.now() - new Date(iso)) / 1000);
-    const unit = (n, name) => `${Math.floor(n)} ${name}${Math.floor(n) === 1 ? '' : 's'} ago`;
-    if (s < 60) return 'just now';
-    if (s < 3600) return unit(s / 60, 'minute');
-    if (s < 86400) return unit(s / 3600, 'hour');
-    if (s < 604800) return unit(s / 86400, 'day');
-    return unit(s / 604800, 'week');
-  }
-
-  function applyFilters(prs) {
-    let out = [...prs];
-    if (filter.state === 'active') out = out.filter((pr) => pr.state === 'OPEN');
-    if (filter.state === 'closed') out = out.filter((pr) => pr.state === 'CLOSED' || pr.state === 'MERGED');
-    const q = filter.search.trim().toLowerCase();
-    if (q) {
-      out = out.filter((pr) =>
-        pr.title.toLowerCase().includes(q) ||
-        String(pr.number).includes(q) ||
-        (pr.author && pr.author.login.toLowerCase().includes(q))
-      );
-    }
-    const sortKey = (pr) => new Date(pr.closedAt || pr.createdAt);
-    out.sort((a, b) => {
-      const diff = sortKey(a) - sortKey(b);
-      return filter.sort === 'oldest' ? diff : -diff;
-    });
-    return out;
+  function cleanup(row = document) {
+    row.querySelectorAll(`[${NODE_ATTR}]`).forEach((node) => node.remove());
+    row.querySelectorAll('.ghux-prdash-author').forEach((node) => node.classList.remove('ghux-prdash-author'));
+    if (row === document) rendered = new WeakMap();
+    else rendered.delete(row);
   }
 
   function el(tag, className, text) {
     const node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text !== undefined) node.textContent = text;
+    node.className = className;
+    if (text) node.textContent = text;
     return node;
   }
 
-  function avatarImg(url, login) {
-    const img = el('img', 'ghux-prdash-avatar');
-    img.src = url ? `${url}${url.includes('?') ? '&' : '?'}s=44` : '';
-    img.alt = login || '';
-    img.width = 22;
-    img.height = 22;
-    return img;
+  function avatar(actor, label) {
+    const image = el('img', 'ghux-prdash-avatar');
+    image.src = actor.avatarUrl;
+    image.alt = label;
+    image.title = label;
+    image.width = 20;
+    image.height = 20;
+    image.loading = 'lazy';
+    return image;
   }
 
-  const RING_CLASS = {
-    APPROVED: 'approved',
-    CHANGES_REQUESTED: 'changes',
-    COMMENTED: 'commented',
-    DISMISSED: 'commented',
-    PENDING: 'pending',
-  };
-  const STATE_LABEL = {
-    APPROVED: 'approved',
-    CHANGES_REQUESTED: 'changes requested',
-    COMMENTED: 'commented',
-    DISMISSED: 'dismissed',
-    PENDING: 'pending',
-  };
-
-  function buildCollapsedBar() {
-    const bar = el('div', 'ghux-prdash-toolbar');
-    bar.append(el('span', 'ghux-prdash-muted', 'GHUX PR dashboard — showing the native GitHub list.'));
-    const toggle = el('button', 'ghux-prdash-btn ghux-prdash-toggle', '⇄ Dashboard');
-    toggle.type = 'button';
-    toggle.title = 'Switch back to the GHUX dashboard';
-    toggle.addEventListener('click', () => {
-      view = 'dash';
-      dirty = true;
-      render();
-    });
-    bar.append(toggle);
-    return bar;
+  function reviewersFor(pr) {
+    const reviewers = new Map();
+    for (const review of pr.latestReviews.nodes) {
+      if (!review.author || review.author.login === pr.author?.login || review.state === 'PENDING') continue;
+      reviewers.set(review.author.login, { ...review.author, state: review.state });
+    }
+    for (const request of pr.reviewRequests.nodes) {
+      const actor = request.requestedReviewer;
+      if (!actor?.login || actor.login === pr.author?.login) continue;
+      reviewers.set(actor.login, { ...actor, state: 'PENDING' });
+    }
+    return [...reviewers.values()];
   }
 
-  function buildToolbar() {
-    const bar = el('div', 'ghux-prdash-toolbar');
+  function render(entry, data) {
+    const previous = rendered.get(entry.row);
+    if (previous?.data === data && previous.author === entry.author &&
+      previous.details.parentElement === entry.target &&
+      (!entry.author || !data.pr.author || entry.author.querySelector(`[${NODE_ATTR}]`))) return;
+    cleanup(entry.row);
+    const pr = data.pr;
+    const details = el('span', 'ghux-prdash-details');
+    details.setAttribute(NODE_ATTR, '');
 
-    for (const [value, label] of [['active', 'Active'], ['closed', 'Closed'], ['all', 'All loaded']]) {
-      const pill = el('button', `ghux-prdash-pill${filter.state === value ? ' is-active' : ''}`, label);
-      pill.type = 'button';
-      pill.addEventListener('click', () => {
-        filter.state = value;
-        dirty = true;
-        render();
-      });
-      bar.append(pill);
+    if (pr.author?.avatarUrl) {
+      const image = avatar(pr.author, `Creator: ${pr.author.login}`);
+      if (entry.author) {
+        image.alt = '';
+        image.setAttribute(NODE_ATTR, '');
+        entry.author.append(image);
+        entry.author.classList.add('ghux-prdash-author');
+      } else {
+        details.append(image);
+      }
     }
 
-    const search = el('input', 'ghux-prdash-search');
-    search.type = 'search';
-    search.placeholder = 'Search title, number, author…';
-    search.value = filter.search;
-    search.addEventListener('input', () => {
-      filter.search = search.value;
-      renderTable();
-    });
-    bar.append(search);
-
-    const sort = el('select', 'ghux-prdash-select');
-    for (const [value, label] of [['newest', 'Newest first'], ['oldest', 'Oldest first']]) {
-      const option = el('option', '', label);
-      option.value = value;
-      if (filter.sort === value) option.selected = true;
-      sort.append(option);
-    }
-    sort.addEventListener('change', () => {
-      filter.sort = sort.value;
-      dirty = true;
-      render();
-    });
-    bar.append(sort);
-
-    const refresh = el('button', 'ghux-prdash-btn', '↻ Refresh');
-    refresh.type = 'button';
-    refresh.addEventListener('click', () => loadData(true));
-    bar.append(refresh);
-
-    const toggle = el(
-      'button',
-      'ghux-prdash-btn ghux-prdash-toggle',
-      view === 'dash' ? '⇄ Native list' : '⇄ Dashboard'
+    const branches = el('span', 'ghux-prdash-branch');
+    branches.title = `${pr.headRefName} → ${pr.baseRefName}`;
+    branches.append(
+      el('span', 'ghux-prdash-ref', pr.headRefName),
+      document.createTextNode(' → '),
+      el('span', 'ghux-prdash-ref', pr.baseRefName)
     );
-    toggle.type = 'button';
-    toggle.title = 'Switch between the GHUX dashboard and the native GitHub list';
-    toggle.addEventListener('click', () => {
-      view = view === 'dash' ? 'native' : 'dash';
-      dirty = true;
-      render();
-    });
-    bar.append(toggle);
+    details.append(branches);
 
-    return bar;
-  }
-
-  function buildRow(pr) {
-    const reviewers = deriveReviewers(pr);
-    const summary = reviewerSummary(reviewers);
-    const chips = commentChips(pr);
-    const tasks = taskProgress(pr.body);
-    const checks = checksState(pr);
-    const cells = [];
-
-    const state = el('div');
-    const stateMeta = pr.isDraft && pr.state === 'OPEN'
-      ? { cls: 'draft', label: 'Draft' }
-      : pr.state === 'MERGED'
-      ? { cls: 'merged', label: 'Merged' }
-      : pr.state === 'CLOSED'
-      ? { cls: 'closed', label: 'Closed' }
-      : { cls: 'open', label: 'Open' };
-    state.append(el('span', `ghux-prdash-state ${stateMeta.cls}`, stateMeta.label));
-    cells.push(state);
-
-    const prCell = el('div', 'ghux-prdash-pr');
-    const link = el('a', 'ghux-prdash-title');
-    link.href = pr.url;
-    const num = el('span', 'ghux-prdash-num', `#${pr.number} `);
-    link.append(num, document.createTextNode(pr.title));
-    const branch = el('span', 'ghux-prdash-branch');
-    branch.textContent = `${pr.headRefName} → ${pr.baseRefName}`;
-    branch.title = `${pr.headRefName} → ${pr.baseRefName}`;
-    const dateBits = [
-      pr.closedAt
-        ? `${pr.state === 'MERGED' ? 'merged' : 'closed'} ${relTime(pr.closedAt)}`
-        : `opened ${relTime(pr.createdAt)}`,
-    ];
-    if (tasks) dateBits.push(`${tasks.done} of ${tasks.total} tasks`);
-    prCell.append(link, branch, el('span', 'ghux-prdash-date', dateBits.join(' · ')));
-    cells.push(prCell);
-
-    const checksCell = el('div', `ghux-prdash-checks ${checks.cls}`, checks.icon);
-    checksCell.title = checks.label;
-    cells.push(checksCell);
-
-    const creator = el('div', 'ghux-prdash-creator');
-    if (pr.author) {
-      creator.append(avatarImg(pr.author.avatarUrl, pr.author.login), el('span', '', pr.author.login));
-    } else {
-      creator.append(el('span', 'ghux-prdash-muted', 'ghost'));
-    }
-    cells.push(creator);
-
-    const comments = el('div', 'ghux-prdash-comments');
-    if (chips.open) comments.append(el('span', 'ghux-prdash-chip open', `${chips.open} open`));
-    if (chips.resolved) comments.append(el('span', 'ghux-prdash-chip resolved', `${chips.resolved} resolved`));
-    if (!chips.open && !chips.resolved) comments.append(el('span', 'ghux-prdash-muted', '—'));
-    cells.push(comments);
-
-    const reviewerCell = el('div', 'ghux-prdash-reviewers');
+    const reviewers = reviewersFor(pr);
     if (reviewers.length) {
       const stack = el('span', 'ghux-prdash-stack');
-      for (const r of reviewers) {
-        const ring = el('span', `ghux-prdash-ring ${RING_CLASS[r.state] || 'pending'}`);
-        ring.title = `${r.login}: ${STATE_LABEL[r.state] || r.state}`;
-        ring.append(avatarImg(r.avatarUrl, r.login));
+      for (const reviewer of reviewers) {
+        const state = REVIEW_STATES[reviewer.state] || REVIEW_STATES.PENDING;
+        const ring = el('span', `ghux-prdash-ring ${state.cls}`);
+        ring.append(avatar(reviewer, `${reviewer.login}: ${state.label}`));
         stack.append(ring);
       }
-      reviewerCell.append(stack, el('span', `ghux-prdash-rstate ${summary.cls}`, summary.text));
-    } else {
-      reviewerCell.append(el('span', 'ghux-prdash-muted', summary.text));
+      details.append(stack);
     }
-    cells.push(reviewerCell);
 
-    return cells;
+    const threads = pr.reviewThreads.nodes;
+    const resolved = threads.filter((thread) => thread.isResolved).length;
+    const state = !threads.length ? 'empty' : resolved === threads.length ? 'resolved' : 'open';
+    const progress = el('span', `ghux-prdash-progress ${state}`, `${resolved}/${threads.length} resolved`);
+    progress.title = `${resolved} of ${threads.length} review discussions resolved`;
+    progress.setAttribute('aria-label', progress.title);
+    details.append(progress);
+    entry.target.append(details);
+    rendered.set(entry.row, { data, author: entry.author, details });
   }
 
-  function buildTable(prs) {
-    const frame = el('div', 'ghux-prdash-frame');
-    const count = el(
-      'div',
-      'ghux-prdash-count',
-      `${prs.length} loaded · up to 50 open + 25 recently updated closed/merged · use the native list for full search · refreshed ${relTime(cache.fetchedAt)}`
-    );
-    const wrap = el('div', 'ghux-prdash-tablewrap');
-    const table = el('div', 'ghux-prdash-table');
-    const header = el('div', 'ghux-prdash-header');
-    for (const heading of ['State', 'Pull request', 'Checks', 'Creator', 'Comments', 'Reviewers']) {
-      header.append(el('div', 'ghux-prdash-th', heading));
-    }
-    table.append(header);
-    const visible = applyFilters(prs);
-    if (!visible.length) {
-      const empty = el('div', 'ghux-prdash-empty', 'No pull requests match the current filters.');
-      table.append(empty);
-    }
-    for (const pr of visible) {
-      const row = el('div', 'ghux-prdash-row');
-      row.append(...buildRow(pr));
-      table.append(row);
-    }
-    wrap.append(table);
-    frame.append(count, wrap);
-    return frame;
-  }
-
-  function buildNotice(kind, message) {
-    const notice = el('div', `ghux-prdash-notice ${kind}`);
-    notice.textContent = message;
-    return notice;
-  }
-
-  function buildErrorNotice(message) {
-    const notice = el('div', 'ghux-prdash-notice error');
-    notice.append(
-      el('span', '', `GHUX PR dashboard failed to load: ${message} The native GitHub list is shown below.`)
-    );
-    const retry = el('button', 'ghux-prdash-btn', '↻ Retry dashboard');
-    retry.type = 'button';
-    retry.addEventListener('click', () => loadData(true));
-    notice.append(retry);
-    return notice;
-  }
-
-  function findNativeBlocks() {
-    const legacyList =
-      document.querySelector('.js-navigation-container') ||
-      document.querySelector('[id^="issue_"]');
-    if (legacyList) {
-      const blocks = [legacyList.closest('.Box') || legacyList];
-      const pagination = document.querySelector('.paginate-container, nav[aria-label="Pagination"]');
-      if (pagination) blocks.push(pagination);
-      return blocks;
-    }
-
-    const repo = repoFromPath();
-    if (!repo) return [];
-    const prefix = `/${repo.owner}/${repo.repo}/pull/`.toLowerCase();
-    const prLink = [...document.querySelectorAll('a[data-testid="listitem-title-link"][href]')].find(
-      (link) => {
-        const path = link.pathname.toLowerCase();
-        return path.startsWith(prefix) && /\/pull\/\d+\/?$/i.test(path);
-      }
-    );
-    const list = prLink?.closest('ul[role="list"]');
-    if (!list) return [];
-
-    const blocks = [list.closest('div[id$="-list-view-container"]') || list];
-    const pagination = document.querySelector('.paginate-container, nav[aria-label="Pagination"]');
-    if (pagination) blocks.push(pagination);
-    return blocks;
-  }
-
-  function unmarkNative() {
-    document.querySelectorAll(`[${NATIVE_ATTR}]`).forEach((n) => n.removeAttribute(NATIVE_ATTR));
-  }
-
-  function render() {
-    const html = document.documentElement;
-    let root = document.getElementById(ROOT_ID);
-    if (!isActive()) {
-      if (root) root.remove();
-      unmarkNative();
-      delete html.dataset.ghuxPrdashView;
-      return;
-    }
-
-    const blocks = findNativeBlocks();
-    if (!blocks.length) {
-      // Fail-safe: without a recognizable native list we change nothing.
-      if (root) root.remove();
-      unmarkNative();
-      delete html.dataset.ghuxPrdashView;
-      return;
-    }
-
-    // Fast path: DOM intact and nothing changed — keep the existing nodes
-    // (rebuilding here would destroy rows between mousedown and mouseup,
-    // killing clicks) and only make sure native blocks stay marked/hidden.
-    if (root && !dirty && root.isConnected) {
-      if (status.kind === 'ready') {
-        for (const b of blocks) b.setAttribute(NATIVE_ATTR, '');
-        html.dataset.ghuxPrdashView = view;
-      }
-      return;
-    }
-    dirty = false;
-
-    if (!root) {
-      root = el('div', 'ghux-prdash');
-      root.id = ROOT_ID;
-      blocks[0].before(root);
-    } else if (!root.isConnected || root.nextElementSibling !== blocks[0]) {
-      blocks[0].before(root);
-    }
-
-    if (status.kind === 'ready' && view === 'native') {
-      root.replaceChildren(buildCollapsedBar());
-    } else if (status.kind === 'ready') {
-      root.replaceChildren(buildToolbar());
-    } else {
-      root.replaceChildren();
-    }
-
-    if (status.kind === 'ready') {
-      if (view === 'dash') root.append(buildTable(cache.prs));
-      html.dataset.ghuxPrdashView = view;
-      for (const b of blocks) b.setAttribute(NATIVE_ATTR, '');
-    } else {
-      delete html.dataset.ghuxPrdashView;
-      unmarkNative();
-      if (status.kind === 'loading') {
-        root.append(buildNotice('loading', 'Loading pull requests…'));
-      } else if (status.kind === 'no-token') {
-        root.append(
-          buildNotice('info', 'Add a GitHub token in the GHUX settings to enable the PR dashboard.')
-        );
-      } else if (status.kind === 'error') {
-        root.append(buildErrorNotice(status.message));
-      }
-    }
-  }
-
-  // Re-render only the table (keeps focus in the search box while typing).
-  function renderTable() {
-    const root = document.getElementById(ROOT_ID);
-    if (!root || status.kind !== 'ready' || view !== 'dash') return render();
-    root.querySelector('.ghux-prdash-frame')?.remove();
-    root.append(buildTable(cache.prs));
-  }
-
-  function loadData(force) {
-    const repo = repoFromPath();
-    if (!repo) return;
-    const key = `${repo.owner}/${repo.repo}`;
-    if (loadingKey === key) return;
-    if (!force && status.kind === 'error' && status.key === key) return;
-    if (!force && cache && cache.key === key && Date.now() - cache.fetchedAt < CACHE_TTL) {
-      status = { kind: 'ready' };
-      render();
-      return;
-    }
-    loadingKey = key;
-    status = { kind: 'loading', key };
-    dirty = true;
-    render();
-    chrome.storage.local.get({ githubToken: '' }, async (cfg) => {
-      dirty = true;
-      if (!cfg.githubToken) {
-        loadingKey = null;
-        status = { kind: 'no-token' };
-        render();
-        return;
-      }
-      try {
-        const prs = await fetchPrs(repo.owner, repo.repo, cfg.githubToken);
-        cache = { key, fetchedAt: Date.now(), prs };
-        status = { kind: 'ready' };
-      } catch (err) {
-        status = { kind: 'error', key, message: String((err && err.message) || err) };
-      }
-      loadingKey = null;
-      render();
+  async function request(query, variables, auth, signal) {
+    const response = await fetch('https://api.github.com/graphql', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${auth}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ query, variables }),
+      signal,
     });
+    const data = await response.json();
+    if (!response.ok || data.errors) throw new Error(data.errors?.[0]?.message || data.message || `${response.status}`);
+    return data.data;
   }
 
-  function refresh() {
-    if (!isActive()) {
-      dirty = true;
-      render();
+  async function fetchPrs(repo, numbers, auth, signal) {
+    const connections = Object.entries(CONNECTIONS).map(([field, selection]) =>
+      `${field}(first: 100) { nodes { ${selection} } pageInfo { hasNextPage endCursor } }`
+    ).join('\n');
+    const fields = numbers.map((number) => `pr${number}: pullRequest(number: ${number}) {
+      number headRefName baseRefName author { login avatarUrl }
+      ${connections}
+    }`).join('\n');
+    const query = `query ($owner: String!, $repo: String!) {
+      repository(owner: $owner, name: $repo) { ${fields} }
+    }`;
+    const data = await request(query, repo, auth, signal);
+    const prs = Object.values(data.repository).filter(Boolean);
+    for (const pr of prs) {
+      for (const [field, selection] of Object.entries(CONNECTIONS)) {
+        const connection = pr[field];
+        while (connection.pageInfo.hasNextPage) {
+          const next = await request(`query ($owner: String!, $repo: String!, $number: Int!, $cursor: String!) {
+            repository(owner: $owner, name: $repo) {
+              pullRequest(number: $number) {
+                ${field}(first: 100, after: $cursor) {
+                  nodes { ${selection} } pageInfo { hasNextPage endCursor }
+                }
+              }
+            }
+          }`, { ...repo, number: pr.number, cursor: connection.pageInfo.endCursor }, auth, signal);
+          const page = next.repository.pullRequest[field];
+          connection.nodes.push(...page.nodes);
+          connection.pageInfo = page.pageInfo;
+        }
+      }
+    }
+    return prs;
+  }
+
+  function cancel() {
+    controller?.abort();
+    controller = null;
+    pendingKey = '';
+  }
+
+  async function refresh() {
+    const repo = repoFromPath();
+    if (!isActive() || !token || !repo) {
+      cancel();
+      cleanup();
       return;
     }
-    const root = document.getElementById(ROOT_ID);
-    if (!root || !root.isConnected) dirty = true;
-    loadData(false);
+    const key = `${repo.owner}/${repo.repo}`.toLowerCase();
+    const rows = rowsFor(repo);
+    const missing = new Set();
+    for (const entry of rows) {
+      const data = cache.get(`${key}/${entry.number}`);
+      if (data && Date.now() - data.fetchedAt < CACHE_TTL) {
+        if (data.pr) render(entry, data);
+        else cleanup(entry.row);
+      } else {
+        cleanup(entry.row);
+        missing.add(entry.number);
+      }
+    }
+    if (!missing.size) {
+      cancel();
+      return;
+    }
+    const requestKey = `${key}:${[...missing].sort((a, b) => a - b).join(',')}`;
+    if (pendingKey === requestKey || (failed?.key === requestKey && Date.now() < failed.until)) return;
+    cancel();
+    const current = new AbortController();
+    controller = current;
+    pendingKey = requestKey;
+    try {
+      const prs = await fetchPrs(repo, [...missing], token, current.signal);
+      if (controller !== current) return;
+      for (const number of missing) {
+        const pr = prs.find((item) => item.number === number) || null;
+        cache.set(`${key}/${number}`, { pr, fetchedAt: Date.now() });
+      }
+      failed = null;
+    } catch (error) {
+      if (controller !== current || error.name === 'AbortError') return;
+      failed = { key: requestKey, until: Date.now() + CACHE_TTL };
+    } finally {
+      if (controller === current) {
+        controller = null;
+        pendingKey = '';
+        schedule();
+      }
+    }
   }
 
   let scheduled = false;
-  const schedule = () => {
+  function schedule() {
     if (scheduled) return;
     scheduled = true;
     requestAnimationFrame(() => {
       scheduled = false;
       refresh();
     });
-  };
+  }
 
+  chrome.storage.local.get({ githubToken: '' }, (config) => {
+    token = config.githubToken;
+    schedule();
+  });
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'local' || !changes.githubToken) return;
+    token = changes.githubToken.newValue || '';
+    cancel();
+    cache.clear();
+    failed = null;
+    cleanup();
+    schedule();
+  });
   new MutationObserver((mutations) => {
-    for (const m of mutations) {
-      if (m.target.nodeType === 1 && m.target.closest?.(`#${ROOT_ID}`)) continue;
-      const nodes = [...m.addedNodes, ...m.removedNodes];
-      if (
-        nodes.length &&
-        nodes.every(
-          (n) =>
-            n.nodeType === 1 &&
-            (n.id === ROOT_ID || n.querySelector?.(`#${ROOT_ID}`))
-        )
-      ) {
-        continue;
-      }
+    for (const mutation of mutations) {
+      if (mutation.target.closest?.(`[${NODE_ATTR}]`)) continue;
+      const nodes = [...mutation.addedNodes, ...mutation.removedNodes];
+      if (nodes.length && nodes.every((node) => node.nodeType === 1 && node.hasAttribute(NODE_ATTR))) continue;
       schedule();
       return;
     }
@@ -575,7 +288,11 @@
     childList: true,
     subtree: true,
   });
-
-  document.addEventListener('ghux:navigation', refresh);
-  refresh();
+  document.addEventListener('ghux:navigation', () => {
+    cancel();
+    failed = null;
+    schedule();
+  });
+  window.setInterval(schedule, CACHE_TTL);
+  schedule();
 })();

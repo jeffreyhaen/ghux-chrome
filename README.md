@@ -23,11 +23,11 @@ Chrome extension that improves the GitHub code review experience similar to Azur
 
 - **Repo cleanup** — delete button (trash icon) next to the Star dropdown on each of your own repositories; asks you to type the full `owner/repo` name to confirm and deletes via the GitHub API (off by default, requires a token)
 
-**Pull request list** (`/<owner>/<repo>/pulls`):
+**Pull request list** (`/<owner>/<repo>/pulls`, including author-filtered lists):
 
-- **PR dashboard** — replaces the native pull request list with an Azure DevOps board style table: Open/Draft/Merged/Closed state badges, checks status, creator avatars, open/resolved comment chips, reviewer avatars with status rings, branch flow (head → base), plus its own filter/search/sort toolbar and a ⇄ toggle back to the native list (off by default, requires a token). Loads up to 50 open and 25 recently updated closed/merged PRs, not the complete repository history. URLs with search/filter or pagination parameters keep GitHub's native list
+- **PR list details** — enriches GitHub's native rows with creator avatars instead of duplicate author text, reviewer avatars with status rings, source → target branches, and resolved/total review-discussion counts (on by default, requires a token). Native search, filters, sorting, checks, comment counts, and pagination remain intact; details are fetched for the PRs on the current page. Counts refer to resolvable review discussions, not individual messages. This replaces the former standalone GHUX dashboard
 
-All features can be toggled from the extension popup. Existing saved preferences are preserved; turn off commit grouping and the dashboard there if you previously enabled them and want to try GitHub's native layout. On diff pages, word wrap, split view enhancements, and the diff minimap can also be toggled from GitHub's diff settings menu.
+All features can be toggled from the extension popup. Existing saved preferences are preserved; the former PR dashboard toggle now controls native-list details. Commit grouping remains off by default. On diff pages, word wrap, split view enhancements, and the diff minimap can also be toggled from GitHub's diff settings menu.
 
 ## Install
 
@@ -48,9 +48,9 @@ review control is available, and always on diff pages, reviews go through
 GitHub's form so pending inline comments are submitted with them.
 
 A token is required for **repo cleanup** (a repository can only be deleted
-through the API) and **PR dashboard** (reviewer statuses and resolved comment
-counts come from the GraphQL API). Without a token, repo cleanup is disabled
-and the dashboard leaves GitHub's native pull request list in place.
+through the API) and **PR list details** (reviewer statuses and resolved discussion
+counts come from the GraphQL API). Without a token or if the API request fails,
+GitHub's native list and author text remain unchanged.
 
 Configure it once in the extension popup — all API-based features share the
 same token. The token is stored locally (`storage.local`), never synced.
