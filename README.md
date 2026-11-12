@@ -25,9 +25,9 @@ Chrome extension that improves the GitHub code review experience similar to Azur
 
 **Pull request list** (`/<owner>/<repo>/pulls`, including author-filtered lists):
 
-- **PR list details** — enriches GitHub's native rows with creator avatars instead of duplicate author text, reviewer avatars with status rings, source → target branches, and resolved/total review-discussion counts (on by default, requires a token). Native search, filters, sorting, checks, and pagination remain intact; details are fetched for the PRs on the current page. Compact mode stays single-line: creators have a fixed avatar column before the branches, branches use the utility column, reviewer avatars replace the review icon, and a short resolved/total counter replaces the comment count. Comfortable mode keeps the full-width title above a quiet context line, with aligned creator, branch, reviewer, check, and discussion columns on the right. Counts refer to resolvable review discussions, not individual messages. This replaces the former standalone GHUX dashboard
+- **PR list details** — adds creator and reviewer avatars, review status rings, source → target branches, and resolved/total review-discussion counts to GitHub's native list (on by default, requires a token). Replaces duplicate author text with an avatar; preserves native search, filters, sorting, checks, and pagination in both display densities. Counts refer to review discussions, not individual messages
 
-All features can be toggled from the extension popup. Existing saved preferences are preserved; the former PR dashboard toggle now controls native-list details. Commit grouping remains off by default. On diff pages, word wrap, split view enhancements, and the diff minimap can also be toggled from GitHub's diff settings menu.
+All features can be toggled from the extension popup. Existing saved preferences are preserved; the former PR dashboard toggle now controls native-list details. On diff pages, word wrap, split view enhancements, and the diff minimap can also be toggled from GitHub's diff settings menu.
 
 ## Install
 
@@ -40,9 +40,7 @@ Open a GitHub page and use the GHUX icon to configure the features.
 
 ## GitHub API token (optional)
 
-Some features use the GitHub API instead of automating the GitHub interface,
-which makes them faster and more reliable. A token is optional for **quick
-review actions** in the conversation sidebar when no native review control
+A token is optional for **quick review actions** in the conversation sidebar when no native review control
 is available; without one, they fall back to UI automation. When a native
 review control is available, and always on diff pages, reviews go through
 GitHub's form so pending inline comments are submitted with them.
@@ -58,12 +56,11 @@ same token. The token is stored locally (`storage.local`), never synced.
 
 Which token to create:
 
-- **Fine-grained token** with *Pull requests: read/write* (reviews) and
-  *Administration: write* (repository delete) — scoped to a single
-  organization or set of repositories
-- **Classic token** with the `repo` scope (reviews) and `delete_repo` scope
-  (repository delete) — works across all organizations and repositories you
-  can access
+- **Fine-grained token** — *Pull requests: read* for PR list details, or
+  *Pull requests: read/write* to also submit reviews. Add *Administration: read/write*
+  only for repository deletion. Scope access to the repositories you want to use
+- **Classic token** — `repo` for PR list details and reviews; add `delete_repo`
+  only for repository deletion. Access is limited by your account's permissions
 
 If your organization enforces SAML SSO, authorize the token afterwards via
 **Configure SSO** on the token page, otherwise the API returns `404 Not Found`.

@@ -94,17 +94,17 @@
     PR list details: avatars, branches, resolved discussions (uses token)
   </label>
 
-  <h2>GitHub token (optional, for instant reviews)</h2>
+  <h2>GitHub token (optional)</h2>
   <div class="token-row">
     <input type="password" id="token" placeholder="github_pat_…" autocomplete="off">
     <button id="saveToken" type="button">Save</button>
   </div>
   <div id="tokenStatus"></div>
   <div id="tokenStatus2" style="font-size:11px;color:#9198a1">
+    Required for PR list details and repository deletion. Reviews work without a token.
     <a href="https://github.com/settings/personal-access-tokens/new" target="_blank">Create a fine-grained token</a>
-    with “Pull requests: read/write” (reviews) and “Administration: read/write”
-    (repository delete). Without a token, GHUX falls back to
-    automating the review form.
+    with “Pull requests: read” (details) or “Pull requests: read/write” (reviews).
+    Add “Administration: read/write” only for repository deletion.
   </div>
   <script src="popup.js"></script>
 </body>
