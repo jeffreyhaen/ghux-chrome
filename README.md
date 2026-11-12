@@ -25,7 +25,7 @@ Chrome extension that improves the GitHub code review experience similar to Azur
 
 **Pull request list** (`/<owner>/<repo>/pulls`, including author-filtered lists):
 
-- **PR list details** — enriches GitHub's native rows with creator avatars instead of duplicate author text, reviewer avatars with status rings, source → target branches, and resolved/total review-discussion counts (on by default, requires a token). Native search, filters, sorting, checks, comment counts, and pagination remain intact; details are fetched for the PRs on the current page. Counts refer to resolvable review discussions, not individual messages. This replaces the former standalone GHUX dashboard
+- **PR list details** — enriches GitHub's native rows with creator avatars instead of duplicate author text, reviewer avatars with status rings, source → target branches, and resolved/total review-discussion counts (on by default, requires a token). Native search, filters, sorting, checks, and pagination remain intact; details are fetched for the PRs on the current page. Compact mode stays single-line: creators have a fixed avatar column before the branches, branches use the utility column, reviewer avatars replace the review icon, and a short resolved/total counter replaces the comment count. Comfortable mode keeps the full-width title above a quiet context line, with aligned creator, branch, reviewer, check, and discussion columns on the right. Counts refer to resolvable review discussions, not individual messages. This replaces the former standalone GHUX dashboard
 
 All features can be toggled from the extension popup. Existing saved preferences are preserved; the former PR dashboard toggle now controls native-list details. Commit grouping remains off by default. On diff pages, word wrap, split view enhancements, and the diff minimap can also be toggled from GitHub's diff settings menu.
 
@@ -50,7 +50,8 @@ GitHub's form so pending inline comments are submitted with them.
 A token is required for **repo cleanup** (a repository can only be deleted
 through the API) and **PR list details** (reviewer statuses and resolved discussion
 counts come from the GraphQL API). Without a token or if the API request fails,
-GitHub's native list and author text remain unchanged.
+GitHub's native list and author text remain unchanged. API failures show an
+explanation above the list with a Retry button.
 
 Configure it once in the extension popup — all API-based features share the
 same token. The token is stored locally (`storage.local`), never synced.
