@@ -19,9 +19,14 @@ html[data-ghux-page="diff"][data-ghux-split="on"][data-ghux-wrap="off"] div.ghux
   overflow-x: visible !important;
 }
 
-html[data-ghux-page="diff"][data-ghux-split="on"][data-ghux-wrap="off"] table.ghux-split-table .diff-text-inner {
+html[data-ghux-page="diff"][data-ghux-split="on"][data-ghux-wrap="off"] table.ghux-split-table :is(.diff-text-inner, [data-diff-text-inner]) {
   overflow-x: auto !important;
   scrollbar-width: none !important;
+}
+
+html[data-ghux-page="diff"][data-ghux-split="on"][data-ghux-wrap="off"] table.ghux-split-table [data-diff-text-inner] {
+  white-space: pre !important;
+  overflow-wrap: normal !important;
 }
 
 /* Classic (server-rendered) split view, e.g. compare pages: same mechanics,
@@ -99,8 +104,11 @@ html[data-ghux-page="diff"][data-ghux-split="on"][data-ghux-wrap="off"] .ghux-hs
 
 /* Per-line range equalizer: invisible spacer so every line of a side gets the
    same scroll range as the longest one -> the side scrolls as one block */
-html[data-ghux-page="diff"][data-ghux-split="on"][data-ghux-wrap="off"] td.diff-text-cell .diff-text-inner::after,
-html[data-ghux-page="diff"][data-ghux-split="on"][data-ghux-wrap="off"] table.diff-table.file-diff-split td.blob-code .blob-code-inner::after {
+html[data-ghux-page="diff"][data-ghux-split="on"][data-ghux-wrap="off"] :is(
+  td.diff-text-cell .diff-text-inner,
+  table.ghux-split-table [data-diff-text-inner],
+  table.diff-table.file-diff-split td.blob-code .blob-code-inner
+)::after {
   content: "";
   display: inline-block;
   width: var(--ghux-pad, 0px);
@@ -110,9 +118,10 @@ html[data-ghux-page="diff"][data-ghux-split="on"][data-ghux-wrap="off"] table.di
    create a line box that doubles the empty row's height. :empty covers truly
    empty inners; .ghux-blank is set by JS for inners holding only a <br> or
    whitespace (context lines render a <br>, so :empty misses them). */
-html[data-ghux-page="diff"][data-ghux-split="on"][data-ghux-wrap="off"] td.diff-text-cell .diff-text-inner:empty::after,
-html[data-ghux-page="diff"][data-ghux-split="on"][data-ghux-wrap="off"] table.diff-table.file-diff-split td.blob-code .blob-code-inner:empty::after,
-html[data-ghux-page="diff"][data-ghux-split="on"][data-ghux-wrap="off"] td.diff-text-cell .diff-text-inner.ghux-blank::after,
-html[data-ghux-page="diff"][data-ghux-split="on"][data-ghux-wrap="off"] table.diff-table.file-diff-split td.blob-code .blob-code-inner.ghux-blank::after {
+html[data-ghux-page="diff"][data-ghux-split="on"][data-ghux-wrap="off"] :is(
+  td.diff-text-cell .diff-text-inner,
+  table.ghux-split-table [data-diff-text-inner],
+  table.diff-table.file-diff-split td.blob-code .blob-code-inner
+):is(:empty, .ghux-blank)::after {
   content: none;
 }

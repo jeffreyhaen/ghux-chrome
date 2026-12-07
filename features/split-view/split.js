@@ -3,6 +3,7 @@
   const WRAP_ATTR = 'data-ghux-wrap';
   const RATIO_VAR = '--ghux-split';
   const DONE_ATTR = 'data-ghux-split-done';
+  const CODE_INNER = '.diff-text-inner, [data-diff-text-inner], .blob-code-inner';
   const MIN_RATIO = 0.15;
   const MAX_RATIO = 0.85;
   let defaultRatio = 0.5;
@@ -20,7 +21,9 @@
 
   function isSplitTable(t) {
     if (t.classList.contains('file-diff-split')) return true;
-    // Check if table has right-side-diff-cell in first tbody row or anywhere in first few rows
+    if (t.hasAttribute('data-diff-anchor')) {
+      return Boolean(t.querySelector(':scope > colgroup > col:nth-child(4):last-child'));
+    }
     return Boolean(t.tBodies[0]?.querySelector('td.right-side-diff-cell'));
   }
 
@@ -80,11 +83,11 @@
   }
 
   function codeRow(table) {
-    return [...table.tBodies[0].children].find(
-      (r) =>
-        r.tagName === 'TR' &&
-        (r.querySelector(':scope > td.diff-text-cell') ||
-          (r.cells.length === 4 && r.cells[1].classList.contains('blob-code')))
+    return [...(table.tBodies[0]?.rows || [])].find(
+      (r) => r.cells.length === 4 && (
+        r.cells[1].matches('.diff-text-cell, .blob-code, [data-diff-side]') ||
+        r.cells[3].matches('.diff-text-cell, [data-diff-side]')
+      )
     );
   }
 
@@ -143,7 +146,9 @@
       }
       return out;
     }
-    return table.querySelectorAll(`td.${side}-side-diff-cell .diff-text-inner`);
+    return table.querySelectorAll(
+      `td.${side}-side-diff-cell .diff-text-inner, td[data-diff-side="${side}"] [data-diff-text-inner]`
+    );
   }
 
   function syncBars(table) {
@@ -239,27 +244,42 @@
     wrapper.appendChild(handle);
 
     handle.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      const usable = wrapper.clientWidth - numberColumnsWidth(table);
+      if (usable <= 0) return;
       e.preventDefault();
       handle.classList.add('ghux-dragging');
-      const rect = wrapper.getBoundingClientRect();
-      const numW = numberColumnsWidth(table);
-      const usable = rect.width - numW;
-      const ratioAt = (clientX) => (clientX - rect.left - numW / 2) / usable;
+      const startX = e.clientX;
+      const startRatio = currentRatio(wrapper);
+      let targetRatio;
+      let frame = 0;
 
-      let targetRatio = 0.5;
-      const onMove = (ev) => {
-        targetRatio = ratioAt(ev.clientX);
+      const applyDrag = (settled) => {
+        if (!handle.isConnected) return;
         setRatio(targetRatio, wrapper);
+        if (settled) {
+          defaultRatio = targetRatio;
+          resetScrolls(wrapper);
+          layoutTables([table]);
+        } else {
+          layoutTable(table);
+        }
+        wrapper.dispatchEvent(new CustomEvent('ghux:split-resize', { bubbles: true }));
       };
-      const onUp = (ev) => {
+      const onMove = (ev) => {
+        targetRatio = clamp(startRatio + (ev.clientX - startX) / usable);
+        if (frame) return;
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          applyDrag(false);
+        });
+      };
+      const onUp = () => {
         handle.classList.remove('ghux-dragging');
         document.removeEventListener('mousemove', onMove);
         document.removeEventListener('mouseup', onUp);
-        const ratio = clamp(targetRatio);
-        setRatio(ratio, wrapper);
-        defaultRatio = ratio;
-        resetScrolls(wrapper);
-        layoutTables([table]);
+        if (frame) cancelAnimationFrame(frame);
+        if (targetRatio !== undefined) applyDrag(true);
       };
       document.addEventListener('mousemove', onMove);
       document.addEventListener('mouseup', onUp);
@@ -268,7 +288,7 @@
 
   function resetScrolls(scope = document) {
     scope
-      .querySelectorAll('.diff-text-inner, .blob-code-inner, .ghux-hscroll')
+      .querySelectorAll(`${CODE_INNER}, .ghux-hscroll`)
       .forEach((i) => (i.scrollLeft = 0));
     (scope.classList?.contains('ghux-diff-wrapper')
       ? [scope]
@@ -288,7 +308,7 @@
       const el = e.target;
       if (!(el instanceof Element)) return;
       const isBar = el.classList.contains('ghux-hscroll');
-      const isInner = el.classList.contains('diff-text-inner') || el.classList.contains('blob-code-inner');
+      const isInner = el.matches(CODE_INNER);
       if (!isBar && !isInner) return;
       const wrapper = el.closest('.ghux-diff-wrapper');
       if (!wrapper) return;
@@ -300,7 +320,7 @@
       wrapper.__ghuxLastV = v;
       const table = wrapper.querySelector(`table[${DONE_ATTR}]`);
       if (!table) return;
-      table.querySelectorAll('.diff-text-inner, .blob-code-inner').forEach((i) => {
+      table.querySelectorAll(CODE_INNER).forEach((i) => {
         if (i !== el && i.scrollLeft !== v) i.scrollLeft = v;
       });
       wrapper
@@ -340,7 +360,7 @@
       delete t.dataset.ghuxHwL;
       delete t.dataset.ghuxHwR;
     });
-    document.querySelectorAll('.diff-text-inner, .blob-code-inner').forEach((i) => {
+    document.querySelectorAll(CODE_INNER).forEach((i) => {
       i.classList.remove('ghux-blank');
       i.__ghuxPad = 0;
       i.style.removeProperty('--ghux-pad');
