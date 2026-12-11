@@ -16,6 +16,7 @@
 }
 
 .ghux-review-split .ghux-review-toggle {
+  anchor-name: --ghux-review-toggle;
   border-top-left-radius: 0;
   border-bottom-left-radius: 0;
   margin-left: -1px;
@@ -24,14 +25,13 @@
 }
 
 .ghux-review-split .ghux-review-menu {
-  position: relative;
-}
-
-.ghux-review-split .dropdown-menu {
-  right: 0;
-  left: auto;
-  width: auto;
-  min-width: 100%;
+  position: fixed;
+  position-anchor: --ghux-review-toggle;
+  inset: anchor(bottom) anchor(right) auto auto;
+  width: max-content;
+  margin: var(--base-size-2, 2px) 0 0;
+  padding-inline: 0;
+  overflow: visible;
 }
 
 .ghux-review-split .dropdown-item {

@@ -321,7 +321,7 @@
     return `<svg class="octicon octicon-${name}" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="${ICONS[name]}"></path></svg>`;
   }
 
-  function buildMenuItem(action, mainBtn) {
+  function buildMenuItem(action, mainBtn, menu) {
     const li = document.createElement('li');
     if (action.dividerBefore) {
       const divider = document.createElement('li');
@@ -335,8 +335,7 @@
     btn.innerHTML = `<span class="ghux-review-icon ghux-fg-${action.color}">${octicon(action.icon)}</span>${action.label}`;
     btn.title = action.body ? `Posts comment: "${action.body}"` : '';
     btn.addEventListener('click', () => {
-      const details = btn.closest('details');
-      if (details) details.removeAttribute('open');
+      menu.hidePopover();
       runAction(action, mainBtn);
     });
     li.appendChild(btn);
@@ -356,23 +355,21 @@
     mainBtn.innerHTML = `${octicon('check')} Approve`;
     mainBtn.addEventListener('click', () => runAction(ACTIONS[0], mainBtn));
 
-    const details = document.createElement('details');
-    details.className = 'details-reset details-overlay ghux-review-menu';
-    const summary = document.createElement('summary');
-    summary.className = 'btn btn-sm btn-primary ghux-review-toggle';
-    summary.setAttribute('aria-haspopup', 'true');
-    summary.setAttribute('aria-label', 'More review options');
-    summary.innerHTML = octicon('triangle');
-    details.appendChild(summary);
-
     const menu = document.createElement('ul');
-    menu.className = 'dropdown-menu dropdown-menu-sw';
+    menu.className = 'dropdown-menu dropdown-menu-sw ghux-review-menu';
+    menu.popover = 'auto';
     for (const action of ACTIONS) {
-      menu.appendChild(buildMenuItem(action, mainBtn));
+      menu.appendChild(buildMenuItem(action, mainBtn, menu));
     }
-    details.appendChild(menu);
 
-    wrap.append(mainBtn, details);
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'btn btn-sm btn-primary ghux-review-toggle';
+    toggleBtn.setAttribute('aria-label', 'More review options');
+    toggleBtn.innerHTML = octicon('triangle');
+    toggleBtn.popoverTargetElement = menu;
+
+    wrap.append(mainBtn, toggleBtn, menu);
     return wrap;
   }
 
